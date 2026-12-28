@@ -51,7 +51,7 @@ const FONT = '"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif';
 // ---- 診断結果（ここを書きかえると自由に増やせます） ----
 const TYPES = ['ぎんがの ヒーロー','でんせつの ゆうしゃ','みらいの はつめいか','うちゅう たんけんたい','ひみつの エージェント','ドラゴンつかい','サイバーにんじゃ','ロボットの ともだち','じかん りょこうしゃ','かみなりの まほうつかい'];
 const SKILLS = ['スーパージャンプ','とうめいに なる','どうぶつと はなせる','ひかりの はやさ','おやつ さがしの めいじん','なんでも なおせる','ねむらせビーム','くもに のれる','たからもの レーダー'];
-const DREAMS = ['うちゅうで おにごっこ したい','おかしの いえに すみたい','きょうりゅうと さんぽ したい','くもの うえで ひるね したい','ロボットと サッカーしたい','せかいいち おおきい プリンを つくりたい','まいにち なつやすみに したい','ペンギンと すべりだい したい','うみの そこを たんけんしたい','そらとぶ じてんしゃに のりたい','ひみつきちを つくりたい','どうぶつえんで おとまり したい'];
+const FEELINGS = ['いま すっごく ワクワクしてる！','おなか すいたなあ…','もっと あそびたい！','ボク・ワタシって かっこいい！','ちょっと てれちゃうな…','おやつ まだかなあ','なんでも できる きがする！','ねむくないよ…ほんとだよ','だれかを わらわせたい！','ギュッて してほしいな','ぼうけんに でかけたい！','みんな だいすき！'];
 const CALCS = ['まゆげの かくどを 計算中…','はなの あなの ふかさを 計算中…','きのうの ばんごはんを 解析中…','おやつの のこりを 計算中…','うちゅうじん どを 測定中…','ねぐせの エネルギーを 計算中…','ほっぺの もちもち どを 測定中…','つきまでの きょりを 計算中…','ひみつの データを 解読中…','くしゃみの いりょくを 計算中…','ゆめの なかみを 解析中…','1＋1を 計算中…'];
 const pick = a => a[Math.random() * a.length | 0];
 
@@ -104,7 +104,7 @@ $('mute').onclick = () => { muted = !muted; $('mute').textContent = 'おと：' 
 
 let nextPal = Math.random() * PALS.length | 0;
 const found = new Set(); // 見つけた ひみつワザ
-const newFace = now => ({born: now, seen: now, calcs: [...CALCS].sort(() => Math.random() - .5), pal: nextPal++ % PALS.length, sw: [], side: 0, fx: null, cand: null, type: pick(TYPES), skill: pick(SKILLS), dream: pick(DREAMS), power: 5000 + Math.random() * 94999 | 0, id: Math.random().toString(16).slice(2, 8).toUpperCase(), tick: 0, done: false, open: false, smile: 0, jaw: 0});
+const newFace = now => ({born: now, seen: now, calcs: [...CALCS].sort(() => Math.random() - .5), pal: nextPal++ % PALS.length, sw: [], side: 0, fx: null, cand: null, type: pick(TYPES), skill: pick(SKILLS), feeling: pick(FEELINGS), power: 5000 + Math.random() * 94999 | 0, id: Math.random().toString(16).slice(2, 8).toUpperCase(), tick: 0, done: false, open: false, smile: 0, jaw: 0});
 
 function track(now, map){
   let hits = [];
@@ -281,7 +281,7 @@ function panel(f, now, t, prog, r, col){
   } else {
     text('しょうたい', L, py + 28, 14); text(f.type, L, py + 56, 24, '#fff', 'left', M);
     text('とくいわざ', L, py + 82, 14); text(f.skill, L, py + 106, 20, YEL, 'left', M);
-    text('やりたいこと', L, py + 132, 14); text(f.dream, L, py + 156, 19, '#fff', 'left', M);
+    text('ジブンのきもち', L, py + 132, 14); text(f.feeling, L, py + 156, 19, '#fff', 'left', M);
     text('パワー ' + Math.floor(f.power * Math.min(1, (t - 7.2) / 1.2)).toLocaleString(), L, py + 186, 20, PINK, 'left', M);
     const s = Math.min(1, f.smile * 1.3); text(s > .75 ? 'えがおパワー MAX！' : 'えがおパワー', L, py + 210, 14, s > .75 ? YEL : CYAN);
     g.fillStyle = CYAN + '33'; g.fillRect(L, py + 218, M, 8); g.fillStyle = s > .75 ? YEL : CYAN; g.fillRect(L, py + 218, M * s, 8);
