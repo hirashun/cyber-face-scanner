@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>サイバー・フェイススキャナー</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#02060d;color:#7ff;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+video{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none}
+#start{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:26px;padding:20px;text-align:center;
+ background:linear-gradient(#0ff1 1px,transparent 1px) 0 0/44px 44px,linear-gradient(90deg,#0ff1 1px,transparent 1px) 0 0/44px 44px,radial-gradient(circle,#06283a,#02060d 70%)}
+h1{margin:0;font-size:clamp(30px,7vw,68px);line-height:1.15;color:#e8ffff;text-shadow:0 0 18px #0ff,3px 0 #f0a8,-3px 0 #0ff8}
+p{margin:0;line-height:1.8;max-width:34em}
+button{font:inherit;font-weight:700;color:#02060d;background:#2ff;border:0;cursor:pointer;min-height:48px;padding:0 24px;
+ clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
+button:hover{background:#fff}button:focus-visible{background:#ff5cc8}
+#go{font-size:26px;padding:20px 48px}
+#err{color:#ff8fc9;font-weight:700}
+#bar{position:fixed;left:0;right:0;bottom:22px;display:flex;justify-content:center;gap:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted></video>
+<canvas id="c"></canvas>
+<div id="start">
+  <h1>サイバー<br>フェイススキャナー</h1>
+  <p>カメラに かおを うつすと、きみの ひみつの しょうたいが わかるぞ！</p>
+  <button id="go">きどうする</button>
+  <p id="err" role="alert"></p>
+</div>
+<div id="bar" hidden><button id="again">もういちど スキャン</button><button id="mute">おと：オン</button></div>
+
+<script type="module">
+const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), g = c.getContext('2d');
+const CYAN = '#2ff', PINK = '#ff4fc3', YEL = '#ffe94a';
+const FONT = '"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif';
+
+// ---- 診断結果（ここを書きかえると自由に増やせます） ----
+const TYPES = ['ぎんがの ヒーロー','でんせつの ゆうしゃ','みらいの はつめいか','うちゅう たんけんたい','ひみつの エージェント','ドラゴンつかい','サイバーにんじゃ','ロボットの ともだち','じかん りょこうしゃ','かみなりの まほうつかい'];
+const SKILLS = ['スーパージャンプ','とうめいに なる','どうぶつと はなせる','ひかりの はやさ','おやつ さがしの めいじん','なんでも なおせる','ねむらせビーム','くもに のれる','たからもの レーダー'];
+const CALCS = ['まゆげの かくどを 計算中…','はなの あなの ふかさを 計算中…','きのうの ばんごはんを 解析中…','おやつの のこりを 計算中…','うちゅうじん どを 測定中…','ねぐせの エネルギーを 計算中…','ほっぺの もちもち どを 測定中…','つきまでの きょりを 計算中…','ひみつの データを 解読中…','くしゃみの いりょくを 計算中…','ゆめの なかみを 解析中…','1＋1を 計算中…'];
+const pick = a => a[Math.random() * a.length | 0];
+
+let W, H, dpr, engine = null, mode = 'load', muted = false, ac, lastVT = -1, res = null, TESS = [], PARTS = [];
+let faces = [];
+
+function resize(){ dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; c.width = W * dpr; c.height = H * dpr; }
+addEventListener('resize', resize); resize();
+
+function beep(f, d = .08, type = 'square', to = f){
+  if (muted || !ac) return;
+  const t = ac.currentTime, o = ac.createOscillator(), a = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + d);
+  a.gain.setValueAtTime(.05, t); a.gain.exponentialRampToValueAtTime(.0001, t + d);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + d);
+}
+
+async function loadEngine(){
+  try {
+    const m = await import(LIB + '/vision_bundle.mjs');
+    const fs = await m.FilesetResolver.forVisionTasks(LIB + '/wasm');
+    const make = delegate => m.FaceLandmarker.createFromOptions(fs, {baseOptions: {modelAssetPath: MODEL, delegate}, runningMode: 'VIDEO', numFaces: 3, outputFaceBlendshapes: true});
+    engine = await make('GPU').catch(() => make('CPU'));
+    const F = m.FaceLandmarker;
+    TESS = F.FACE_LANDMARKS_TESSELATION;
+    PARTS = [F.FACE_LANDMARKS_LEFT_EYE, F.FACE_LANDMARKS_RIGHT_EYE, F.FACE_LANDMARKS_LIPS, F.FACE_LANDMARKS_FACE_OVAL];
+    mode = 'track';
+  } catch (e) { console.warn('顔追跡を読み込めないため、簡単モードで動かします', e); mode = 'simple'; }
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true; $('err').textContent = '';
+  try {
+    ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume();
+    if (!navigator.mediaDevices) throw Error('unsupported');
+    v.srcObject = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+    await v.play();
+  } catch (e) {
+    $('err').textContent = e.name === 'NotAllowedError' ? 'カメラが ゆるされていません。ブラウザの せっていで カメラを「許可」にしてください。'
+      : e.name === 'NotFoundError' ? 'カメラが みつかりません。' : 'カメラを ひらけませんでした。Chrome で ひらいてみてください。';
+    $('go').disabled = false; return;
+  }
+  $('start').hidden = true; $('bar').hidden = false;
+  beep(200, .5, 'sawtooth', 1200);
+  loadEngine(); requestAnimationFrame(frame);
+};
+$('again').onclick = () => { faces = []; beep(900, .2, 'square', 300); };
+$('mute').onclick = () => { muted = !muted; $('mute').textContent = 'おと：' + (muted ? 'オフ' : 'オン'); };
+
+const newFace = now => ({born: now, seen: now, calcs: [...CALCS].sort(() => Math.random() - .5), type: pick(TYPES), skill: pick(SKILLS), power: 5000 + Math.random() * 94999 | 0, id: Math.random().toString(16).slice(2, 8).toUpperCase(), tick: 0, done: false, open: false, smile: 0, jaw: 0});
+
+function track(now, map){
+  let found = [];
+  if (mode === 'track') {
+    if (v.currentTime !== lastVT && v.readyState >= 2) { lastVT = v.currentTime; res = engine.detectForVideo(v, now); }
+    found = (res?.faceLandmarks || []).map((lm, i) => {
+      const p = lm.map(map), xs = p.map(q => q.x), ys = p.map(q => q.y);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const b = {}; res.faceBlendshapes?.[i]?.categories.forEach(k => b[k.categoryName] = k.score);
+      return {p, x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.max(x1 - x0, y1 - y0) / 2, jaw: b.jawOpen || 0, smile: ((b.mouthSmileLeft || 0) + (b.mouthSmileRight || 0)) / 2};
+    });
+  } else if (mode === 'simple') found = [{p: null, x: W / 2, y: H * .42, r: Math.min(W, H) * .24, jaw: 0, smile: .5}];
+  const free = new Set(faces);
+  for (const f of found) {
+    let best = null, bd = f.r * 1.6;
+    for (const o of free) { const d = Math.hypot(o.x - f.x, o.y - f.y); if (d < bd) { bd = d; best = o; } }
+    if (best) free.delete(best); else { best = newFace(now); best.x = f.x; best.y = f.y; best.r = f.r; faces.push(best); beep(500, .15, 'square', 1500); }
+    const k = .45;
+    best.x += (f.x - best.x) * k; best.y += (f.y - best.y) * k; best.r += (f.r - best.r) * k;
+    best.p = f.p; best.jaw = f.jaw; best.smile += (f.smile - best.smile) * .2; best.seen = now;
+  }
+  faces = faces.filter(f => now - f.seen < 700);
+}
+
+function text(s, x, y, size, col = CYAN, align = 'left', max){
+  g.font = `700 ${size}px ${FONT}`; g.textAlign = align; g.fillStyle = col; g.fillText(s, x, y, max);
+}
+function edges(p, E){ g.beginPath(); for (const e of E) { const a = p[e.start], b = p[e.end]; g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); } g.stroke(); }
+function glow(col, n){ g.shadowColor = col; g.shadowBlur = n; }
+
+function drawFace(f, now){
+  const t = (now - f.born) / 1000, {x, y} = f, r = f.r * 1.25, prog = t < 6 ? Math.max(0, Math.min(.99, (t - .7) / 4.3)) : t < 7.2 ? .99 : 1, col = f.done ? PINK : CYAN;
+  if (prog < 1 && t > f.tick) { f.tick = t + .16; beep(700 + prog * 900, .04); }
+  if (prog >= 1 && !f.done) { f.done = true; [660, 880, 1320].forEach((q, i) => setTimeout(() => beep(q, .25, 'triangle'), i * 110)); }
+
+  // 顔のワイヤーフレーム（スキャン線が通った所から現れる）
+  const sy = y - r + 2 * r * (f.done ? (Math.sin(now / 700) + 1) / 2 : (t * .7) % 1);
+  if (f.p) {
+    g.save();
+    if (!f.done) { g.beginPath(); g.rect(x - r * 2, y - r * 1.2, r * 4, r * 2.4 * Math.min(1, t / 1.6)); g.clip(); }
+    g.lineWidth = .7; g.globalAlpha = .5; g.strokeStyle = col; edges(f.p, TESS);
+    g.globalAlpha = 1; g.lineWidth = 2; glow(col, 12); PARTS.forEach(E => edges(f.p, E));
+    g.fillStyle = '#fff'; for (let i = 0; i < f.p.length; i += 9) g.fillRect(f.p[i].x - 1, f.p[i].y - 1, 2.4, 2.4);
+    // 目のロックオン
+    g.strokeStyle = YEL; glow(YEL, 12);
+    for (const i of [468, 473]) { const e = f.p[i]; if (!e) continue; const q = r * .13;
+      g.beginPath(); g.arc(e.x, e.y, q, now / 400, now / 400 + 4.4); g.stroke();
+      g.beginPath(); g.moveTo(e.x - q * 1.5, e.y); g.lineTo(e.x - q * .6, e.y); g.moveTo(e.x + q * .6, e.y); g.lineTo(e.x + q * 1.5, e.y); g.stroke(); }
+    g.restore();
+  }
+  // スキャン線
+  g.save();
+  const lg = g.createLinearGradient(0, sy - r * .35, 0, sy); lg.addColorStop(0, 'transparent'); lg.addColorStop(1, f.done ? '#ff4fc333' : '#22ffff55');
+  g.fillStyle = lg; g.fillRect(x - r, sy - r * .35, r * 2, r * .35);
+  g.fillStyle = '#fff'; glow(col, 20); g.fillRect(x - r, sy, r * 2, 2);
+  // 回転リング
+  g.translate(x, y); g.strokeStyle = col;
+  [[1.3, 1, 3, 5], [1.4, -1.6, 1.5, 24], [1.52, .5, 6, 3]].forEach(([k, sp, w, n]) => {
+    g.lineWidth = w; g.globalAlpha = .75;
+    for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n + now / 1500 * sp, z = 2 * Math.PI / n * .55; g.beginPath(); g.arc(0, 0, r * k * (1 + Math.max(0, .5 - t)), a, a + z); g.stroke(); }
+  });
+  // ロックオン枠
+  g.globalAlpha = 1; g.lineWidth = 4; const s = r * (1.08 + Math.max(0, .6 - t) * 1.5), l = r * .28;
+  for (const a of [-1, 1]) for (const b of [-1, 1]) { g.beginPath(); g.moveTo(a * s, b * (s - l)); g.lineTo(a * s, b * s); g.lineTo(a * (s - l), b * s); g.stroke(); }
+  g.restore();
+
+  if (f.p && f.done) mouthBeam(f, now, r);
+  panel(f, now, t, prog, r, col);
+}
+
+function mouthBeam(f, now, r){
+  const on = f.jaw > .4;
+  if (on && !f.open) beep(1600, .5, 'sawtooth', 120);
+  f.open = on; if (!on) return;
+  const m = {x: (f.p[13].x + f.p[14].x) / 2, y: (f.p[13].y + f.p[14].y) / 2}, R = Math.max(W, H);
+  g.save(); g.globalCompositeOperation = 'lighter'; g.translate(m.x, m.y);
+  for (let i = 0; i < 14; i++) { const a = i * Math.PI / 7 + now / 1800, h = i % 2 ? '255,79,195' : '34,255,255';
+    const q = g.createRadialGradient(0, 0, 0, 0, 0, R * .7); q.addColorStop(0, `rgba(${h},.75)`); q.addColorStop(1, `rgba(${h},0)`);
+    g.fillStyle = q; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a, a + .13); g.fill(); }
+  const q = g.createRadialGradient(0, 0, 0, 0, 0, r * .5); q.addColorStop(0, '#fff'); q.addColorStop(1, 'transparent'); g.fillStyle = q; g.fillRect(-r, -r, r * 2, r * 2);
+  g.restore();
+  g.save(); glow(PINK, 20); text('サイバービーム！！', W / 2, H * .2, Math.min(64, W / 10), '#fff', 'center', W * .92); g.restore();
+}
+
+function panel(f, now, t, prog, r, col){
+  if (t < .5) return;
+  const w = Math.min(330, W - 24), h = 188, gap = r * 1.6;
+  let px, py = Math.min(Math.max(70, f.y - h / 2), H - h - 90);
+  if (f.x + gap + w < W) px = f.x + gap; else if (f.x - gap - w > 0) px = f.x - gap - w;
+  else { px = Math.min(Math.max(12, f.x - w / 2), W - w - 12); py = Math.min(f.y + r * 1.2, H - h - 90); }
+  g.save();
+  g.fillStyle = '#02101ccc'; g.strokeStyle = col; g.lineWidth = 2; glow(col, 14);
+  g.beginPath(); g.moveTo(px + 18, py); g.lineTo(px + w, py); g.lineTo(px + w, py + h - 18); g.lineTo(px + w - 18, py + h); g.lineTo(px, py + h); g.lineTo(px, py + 18); g.closePath(); g.fill(); g.stroke();
+  g.shadowBlur = 0; const L = px + 18, M = w - 36;
+  if (!f.done) {
+    const stuck = prog >= .99, n = Math.floor(t / .9);
+    text(stuck ? 'さいごの 計算中…' : '超高速 計算中…', L, py + 38, 22, '#fff', 'left', M - 64); text(Math.floor(prog * 100) + '%', px + w - 18, py + 38, 22, YEL, 'right');
+    g.fillStyle = '#0ff3'; g.fillRect(L, py + 54, M, 12); g.fillStyle = CYAN; g.fillRect(L, py + 54, M * prog, 12);
+    text(stuck ? 'あと ちょっと… たぶん…' : f.calcs[n % f.calcs.length], L, py + 94, 17, YEL, 'left', M);
+    for (let i = 1; i < 3; i++) if (n - i >= 0) text('✓ ' + f.calcs[(n - i) % f.calcs.length].replace(/を .*/, '') + '：OK', L, py + 94 + i * 24, 14, CYAN, 'left', M);
+    g.font = '13px monospace'; g.fillStyle = CYAN; g.textAlign = 'left'; g.globalAlpha = .7;
+    let s = ''; for (let j = 0; j < 17; j++) s += ((Math.sin(Math.floor(now / 120) * 91.7 + j * 47.3) + 1) * 127 | 0).toString(16).padStart(2, '0'); g.fillText(s, L, py + 170, M);
+  } else {
+    text('しょうたい', L, py + 28, 14); text(f.type, L, py + 56, 24, '#fff', 'left', M);
+    text('とくいわざ', L, py + 82, 14); text(f.skill, L, py + 106, 20, YEL, 'left', M);
+    text('パワー ' + Math.floor(f.power * Math.min(1, (t - 7.2) / 1.2)).toLocaleString(), L, py + 136, 20, PINK, 'left', M);
+    const s = Math.min(1, f.smile * 1.3); text(s > .75 ? 'えがおパワー MAX！' : 'えがおパワー', L, py + 160, 14, s > .75 ? YEL : CYAN);
+    g.fillStyle = '#0ff3'; g.fillRect(L, py + 168, M, 8); g.fillStyle = s > .75 ? YEL : CYAN; g.fillRect(L, py + 168, M * s, 8);
+  }
+  g.restore();
+}
+
+function hud(now){
+  g.save(); g.globalAlpha = .35; g.fillStyle = '#001018'; for (let y = (now / 60) % 4; y < H; y += 4) g.fillRect(0, y, W, 1.3); g.restore();
+  g.save(); g.strokeStyle = CYAN; g.lineWidth = 2; glow(CYAN, 10);
+  for (const [a, b, i, j] of [[14, 14, 1, 1], [W - 14, 14, -1, 1], [14, H - 14, 1, -1], [W - 14, H - 14, -1, -1]]) { g.beginPath(); g.moveTo(a, b + 50 * j); g.lineTo(a, b); g.lineTo(a + 50 * i, b); g.stroke(); }
+  text(mode === 'load' ? 'システム きどうちゅう…' : faces.length ? `ターゲット ${faces.length}にん はっけん` : 'かおを さがしています…', 30, 44, 18, '#fff');
+  g.globalAlpha = .7; g.fillStyle = CYAN; // 左右の波形
+  for (let i = 0; i < 26; i++) { const y = H * .25 + i * H * .5 / 26, a = 6 + 14 * Math.abs(Math.sin(now / 300 + i * .7) * Math.cos(now / 710 + i)); g.fillRect(16, y, a, 3); g.fillRect(W - 16 - a, y, a, 3); }
+  g.restore();
+  if (faces.some(f => f.done && f.p)) text('くちを おおきく あけてみよう！', W / 2, H - 88, 17, YEL, 'center', W - 40);
+}
+
+function frame(now){
+  requestAnimationFrame(frame);
+  const vw = v.videoWidth, vh = v.videoHeight; if (!vw) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+  g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(v, ox, oy, vw * s, vh * s); g.restore();
+  g.fillStyle = '#00182c80'; g.fillRect(0, 0, W, H);
+  try { track(now, q => ({x: W - (ox + q.x * vw * s), y: oy + q.y * vh * s})); }
+  catch (e) { console.warn('顔追跡が止まったため、簡単モードに切り替えます', e); mode = 'simple'; }
+  faces.forEach(f => drawFace(f, now)); hud(now);
+}
+</script>
+</body>
+</html>
