@@ -13,12 +13,13 @@ video{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none}
  background:linear-gradient(#0ff1 1px,transparent 1px) 0 0/44px 44px,linear-gradient(90deg,#0ff1 1px,transparent 1px) 0 0/44px 44px,radial-gradient(circle,#06283a,#02060d 70%)}
 h1{margin:0;font-size:clamp(30px,7vw,68px);line-height:1.15;color:#e8ffff;text-shadow:0 0 18px #0ff,3px 0 #f0a8,-3px 0 #0ff8}
 p{margin:0;line-height:1.8;max-width:34em}
-button{font:inherit;font-weight:700;color:#02060d;background:#2ff;border:0;cursor:pointer;min-height:48px;padding:0 24px;
+button{font:inherit;font-weight:700;color:#02060d;background:var(--a,#2ff);border:0;cursor:pointer;min-height:48px;padding:0 24px;
  clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
 button:hover{background:#fff}button:focus-visible{background:#ff5cc8}
 #go{font-size:26px;padding:20px 48px}
 #err{color:#ff8fc9;font-weight:700}
 #bar{position:fixed;left:0;right:0;bottom:22px;display:flex;justify-content:center;gap:12px}
+@media(max-width:520px){#bar{gap:6px}#bar button{padding:0 13px;font-size:13px}}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -31,19 +32,26 @@ button:hover{background:#fff}button:focus-visible{background:#ff5cc8}
   <button id="go">きどうする</button>
   <p id="err" role="alert"></p>
 </div>
-<div id="bar" hidden><button id="again">もういちど スキャン</button><button id="mute">おと：オン</button></div>
+<div id="bar" hidden><button id="again">もういちど</button><button id="pal">いろ：おまかせ</button><button id="mute">おと：オン</button></div>
 
 <script type="module">
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const $ = id => document.getElementById(id);
 const v = $('v'), c = $('c'), g = c.getContext('2d');
-const CYAN = '#2ff', PINK = '#ff4fc3', YEL = '#ffe94a';
+let CYAN, PINK, YEL;
+// ---- 配色：[なまえ, スキャン中, けっか, アクセント] ----
+const PALS = [['ネオン','#22ffff','#ff4fc3','#ffe94a'],['マグマ','#ff9a2e','#ff4242','#fff07a'],['エメラルド','#3dffa2','#b6ff3d','#ffffff'],['ギャラクシー','#8f9bff','#c76bff','#5ff4ff'],['ゴールド','#ffd23d','#ffb01f','#8ffcff'],['アイス','#c4f1ff','#5ab4ff','#ff9ee2'],['おばけ','#b06bff','#7dff4a','#ff8a2b'],['レインボー']];
+let palSel = -1; // -1 は おまかせ（かおごとに ちがう いろ）
+const hue = h => '#' + [0, 8, 4].map(n => { const k = (n + h / 30) % 12; return Math.round(255 * (.62 - .38 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join('');
+function usePal(i, now){ const p = PALS[i], h = now / 25; [CYAN, PINK, YEL] = p[1] ? p.slice(1) : [hue(h % 360), hue((h + 130) % 360), hue((h + 240) % 360)]; }
+usePal(0, 0);
 const FONT = '"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif';
 
 // ---- 診断結果（ここを書きかえると自由に増やせます） ----
 const TYPES = ['ぎんがの ヒーロー','でんせつの ゆうしゃ','みらいの はつめいか','うちゅう たんけんたい','ひみつの エージェント','ドラゴンつかい','サイバーにんじゃ','ロボットの ともだち','じかん りょこうしゃ','かみなりの まほうつかい'];
 const SKILLS = ['スーパージャンプ','とうめいに なる','どうぶつと はなせる','ひかりの はやさ','おやつ さがしの めいじん','なんでも なおせる','ねむらせビーム','くもに のれる','たからもの レーダー'];
+const DREAMS = ['うちゅうで おにごっこ したい','おかしの いえに すみたい','きょうりゅうと さんぽ したい','くもの うえで ひるね したい','ロボットと サッカーしたい','せかいいち おおきい プリンを つくりたい','まいにち なつやすみに したい','ペンギンと すべりだい したい','うみの そこを たんけんしたい','そらとぶ じてんしゃに のりたい','ひみつきちを つくりたい','どうぶつえんで おとまり したい'];
 const CALCS = ['まゆげの かくどを 計算中…','はなの あなの ふかさを 計算中…','きのうの ばんごはんを 解析中…','おやつの のこりを 計算中…','うちゅうじん どを 測定中…','ねぐせの エネルギーを 計算中…','ほっぺの もちもち どを 測定中…','つきまでの きょりを 計算中…','ひみつの データを 解読中…','くしゃみの いりょくを 計算中…','ゆめの なかみを 解析中…','1＋1を 計算中…'];
 const pick = a => a[Math.random() * a.length | 0];
 
@@ -91,29 +99,32 @@ $('go').onclick = async () => {
   loadEngine(); requestAnimationFrame(frame);
 };
 $('again').onclick = () => { faces = []; beep(900, .2, 'square', 300); };
+$('pal').onclick = () => { palSel = palSel + 1 < PALS.length ? palSel + 1 : -1; $('pal').textContent = 'いろ：' + (palSel < 0 ? 'おまかせ' : PALS[palSel][0]); beep(1000, .12, 'triangle', 1600); };
 $('mute').onclick = () => { muted = !muted; $('mute').textContent = 'おと：' + (muted ? 'オフ' : 'オン'); };
 
-const newFace = now => ({born: now, seen: now, calcs: [...CALCS].sort(() => Math.random() - .5), type: pick(TYPES), skill: pick(SKILLS), power: 5000 + Math.random() * 94999 | 0, id: Math.random().toString(16).slice(2, 8).toUpperCase(), tick: 0, done: false, open: false, smile: 0, jaw: 0});
+let nextPal = Math.random() * PALS.length | 0;
+const found = new Set(); // 見つけた ひみつワザ
+const newFace = now => ({born: now, seen: now, calcs: [...CALCS].sort(() => Math.random() - .5), pal: nextPal++ % PALS.length, sw: [], side: 0, fx: null, cand: null, type: pick(TYPES), skill: pick(SKILLS), dream: pick(DREAMS), power: 5000 + Math.random() * 94999 | 0, id: Math.random().toString(16).slice(2, 8).toUpperCase(), tick: 0, done: false, open: false, smile: 0, jaw: 0});
 
 function track(now, map){
-  let found = [];
+  let hits = [];
   if (mode === 'track') {
     if (v.currentTime !== lastVT && v.readyState >= 2) { lastVT = v.currentTime; res = engine.detectForVideo(v, now); }
-    found = (res?.faceLandmarks || []).map((lm, i) => {
+    hits = (res?.faceLandmarks || []).map((lm, i) => {
       const p = lm.map(map), xs = p.map(q => q.x), ys = p.map(q => q.y);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       const b = {}; res.faceBlendshapes?.[i]?.categories.forEach(k => b[k.categoryName] = k.score);
-      return {p, x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.max(x1 - x0, y1 - y0) / 2, jaw: b.jawOpen || 0, smile: ((b.mouthSmileLeft || 0) + (b.mouthSmileRight || 0)) / 2};
+      return {p, x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.max(x1 - x0, y1 - y0) / 2, b, jaw: b.jawOpen || 0, smile: ((b.mouthSmileLeft || 0) + (b.mouthSmileRight || 0)) / 2};
     });
-  } else if (mode === 'simple') found = [{p: null, x: W / 2, y: H * .42, r: Math.min(W, H) * .24, jaw: 0, smile: .5}];
+  } else if (mode === 'simple') hits = [{p: null, x: W / 2, y: H * .42, r: Math.min(W, H) * .24, b: {}, jaw: 0, smile: .5}];
   const free = new Set(faces);
-  for (const f of found) {
+  for (const f of hits) {
     let best = null, bd = f.r * 1.6;
     for (const o of free) { const d = Math.hypot(o.x - f.x, o.y - f.y); if (d < bd) { bd = d; best = o; } }
     if (best) free.delete(best); else { best = newFace(now); best.x = f.x; best.y = f.y; best.r = f.r; faces.push(best); beep(500, .15, 'square', 1500); }
     const k = .45;
     best.x += (f.x - best.x) * k; best.y += (f.y - best.y) * k; best.r += (f.r - best.r) * k;
-    best.p = f.p; best.jaw = f.jaw; best.smile += (f.smile - best.smile) * .2; best.seen = now;
+    best.p = f.p; best.b = f.b; best.jaw = f.jaw; best.smile += (f.smile - best.smile) * .2; best.seen = now;
   }
   faces = faces.filter(f => now - f.seen < 700);
 }
@@ -146,7 +157,7 @@ function drawFace(f, now){
   }
   // スキャン線
   g.save();
-  const lg = g.createLinearGradient(0, sy - r * .35, 0, sy); lg.addColorStop(0, 'transparent'); lg.addColorStop(1, f.done ? '#ff4fc333' : '#22ffff55');
+  const lg = g.createLinearGradient(0, sy - r * .35, 0, sy); lg.addColorStop(0, 'transparent'); lg.addColorStop(1, f.done ? PINK + '33' : CYAN + '55');
   g.fillStyle = lg; g.fillRect(x - r, sy - r * .35, r * 2, r * .35);
   g.fillStyle = '#fff'; glow(col, 20); g.fillRect(x - r, sy, r * 2, 2);
   // 回転リング
@@ -160,30 +171,101 @@ function drawFace(f, now){
   for (const a of [-1, 1]) for (const b of [-1, 1]) { g.beginPath(); g.moveTo(a * s, b * (s - l)); g.lineTo(a * s, b * s); g.lineTo(a * (s - l), b * s); g.stroke(); }
   g.restore();
 
-  if (f.p && f.done) mouthBeam(f, now, r);
+  if (f.p && f.done) secret(f, now, r);
   panel(f, now, t, prog, r, col);
 }
 
-function mouthBeam(f, now, r){
-  const on = f.jaw > .4;
-  if (on && !f.open) beep(1600, .5, 'sawtooth', 120);
-  f.open = on; if (!on) return;
-  const m = {x: (f.p[13].x + f.p[14].x) / 2, y: (f.p[13].y + f.p[14].y) / 2}, R = Math.max(W, H);
-  g.save(); g.globalCompositeOperation = 'lighter'; g.translate(m.x, m.y);
-  for (let i = 0; i < 14; i++) { const a = i * Math.PI / 7 + now / 1800, h = i % 2 ? '255,79,195' : '34,255,255';
-    const q = g.createRadialGradient(0, 0, 0, 0, 0, R * .7); q.addColorStop(0, `rgba(${h},.75)`); q.addColorStop(1, `rgba(${h},0)`);
-    g.fillStyle = q; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a, a + .13); g.fill(); }
-  const q = g.createRadialGradient(0, 0, 0, 0, 0, r * .5); q.addColorStop(0, '#fff'); q.addColorStop(1, 'transparent'); g.fillStyle = q; g.fillRect(-r, -r, r * 2, r * 2);
-  g.restore();
-  g.save(); glow(PINK, 20); text('サイバービーム！！', W / 2, H * .2, Math.min(64, W / 10), '#fff', 'center', W * .92); g.restore();
+// ---- ひみつワザ：[なまえ, ヒント, 必要な秒数, 音(から), 音(まで), 条件]。上にあるものほど優先 ----
+const FX = {
+  shake: ['ぶんしんの じゅつ！', 'くびを ブンブン ふってみよう！', 0, 300, 1400, f => f.sw.length >= 3],
+  beam: ['サイバービーム！！', 'くちを おおきく あけてみよう！', .1, 1600, 120, f => f.jaw > .4],
+  wink: ['ウインクスター！', 'かためを つぶってみよう！', .2, 900, 2400, f => { const l = f.b.eyeBlinkLeft || 0, r = f.b.eyeBlinkRight || 0; return Math.max(l, r) > .45 && Math.abs(l - r) > .25; }],
+  sleep: ['エネルギー じゅうでんちゅう…', 'りょうめを ギュッと つぶってみよう！', .6, 120, 900, f => Math.min(f.b.eyeBlinkLeft || 0, f.b.eyeBlinkRight || 0) > .5],
+  kiss: ['ハートミサイル！', 'くちを とがらせてみよう！', .3, 700, 1500, f => (f.b.mouthPucker || 0) > .7 && f.smile < .3],
+  brow: ['かみなり まゆげ！', 'まゆげを グイッと あげてみよう！', .25, 2000, 80, f => (f.b.browInnerUp || 0) > .6],
+  tilt: ['ブラックホール！', 'くびを よこに かたむけてみよう！', .3, 500, 60, f => Math.abs(roll(f.p)) > .35],
+  smile: ['えがお はなび！', 'ニッコリ わらってみよう！', .6, 600, 1800, f => f.smile > .6],
+};
+const KEYS = Object.keys(FX), TAU = Math.PI * 2;
+const roll = p => Math.atan2(p[468].y - p[473].y, p[468].x - p[473].x);
+const rnd = i => { const q = Math.sin(i * 127.1 + 3.7) * 43758.5; return q - Math.floor(q); };
+
+function secret(f, now, r){
+  // 首ふりは、左右の向きが短い時間に何度入れかわったかで判定する
+  const yaw = (f.p[1].x - (f.p[468].x + f.p[473].x) / 2) / f.r, side = yaw > .13 ? 1 : yaw < -.13 ? -1 : 0;
+  if (side && side !== f.side) { f.side = side; f.sw.push(now); }
+  f.sw = f.sw.filter(t => now - t < 1500);
+  const key = KEYS.find(k => FX[k][5](f)) || null;
+  if (key !== f.cand) { f.cand = key; f.candT = now; }
+  const ready = key && now - f.candT >= FX[key][2] * 1000;
+  if (ready && f.fx === key) f.fxEnd = now + 500;
+  else if (ready && (!f.fx || now - f.fxT > 900)) {
+    f.fx = key; f.fxT = now; f.fxEnd = now + 1400; found.add(key);
+    beep(FX[key][3], .5, 'sawtooth', FX[key][4]);
+  }
+  if (f.fx && now > f.fxEnd) f.fx = null;
+  if (!f.fx) return;
+  g.save(); DRAW[f.fx](f, (now - f.fxT) / 1000, r, now); g.restore();
+  g.save(); glow(PINK, 20); text(FX[f.fx][0], W / 2, H * .13 + faces.indexOf(f) * 60, Math.min(60, W / 12), '#fff', 'center', W * .92); g.restore();
 }
+function mouth(p){ return {x: (p[13].x + p[14].x) / 2, y: (p[13].y + p[14].y) / 2}; }
+function star(x, y, q, a){ g.beginPath(); for (let i = 0; i < 10; i++) { const z = i % 2 ? q * .45 : q, w = a + i * Math.PI / 5; g.lineTo(x + Math.sin(w) * z, y - Math.cos(w) * z); } g.closePath(); g.fill(); }
+function heart(x, y, q){ g.beginPath(); g.moveTo(x, y + q); g.bezierCurveTo(x - q * 1.6, y - q * .1, x - q * .8, y - q * 1.2, x, y - q * .35); g.bezierCurveTo(x + q * .8, y - q * 1.2, x + q * 1.6, y - q * .1, x, y + q); g.fill(); }
+
+const DRAW = {
+  beam(f, t, r, now){
+    const m = mouth(f.p), R = Math.max(W, H); g.globalCompositeOperation = 'lighter'; g.translate(m.x, m.y);
+    for (let i = 0; i < 14; i++) { const a = i * Math.PI / 7 + now / 1800, h = i % 2 ? PINK : CYAN, q = g.createRadialGradient(0, 0, 0, 0, 0, R * .7);
+      q.addColorStop(0, h + 'bb'); q.addColorStop(1, h + '00'); g.fillStyle = q; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a, a + .13); g.fill(); }
+    const q = g.createRadialGradient(0, 0, 0, 0, 0, r * .5); q.addColorStop(0, '#fff'); q.addColorStop(1, '#fff0'); g.fillStyle = q; g.fillRect(-r, -r, r * 2, r * 2);
+  },
+  wink(f, t, r){
+    const e = f.p[(f.b.eyeBlinkLeft || 0) > (f.b.eyeBlinkRight || 0) ? 473 : 468];
+    for (let i = 0; i < 26; i++) { const k = (t * .8 + rnd(i)) % 1, a = rnd(i + 50) * TAU, d = k * r * 3.2; g.globalAlpha = 1 - k; g.fillStyle = [YEL, CYAN, PINK, '#ffffff'][i % 4]; star(e.x + Math.cos(a) * d, e.y + Math.sin(a) * d, r * (.06 + .16 * k), a + t * 3); }
+    g.globalAlpha = 1; g.fillStyle = YEL; glow(YEL, 25); star(e.x, e.y, r * .28, t * 2);
+  },
+  sleep(f, t, r, now){
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 50; i++) { const k = 1 - (t * .7 + rnd(i)) % 1, a = rnd(i + 9) * TAU + k * 2, d = r * (.9 + k * 2); g.globalAlpha = 1 - k; g.fillStyle = i % 2 ? CYAN : YEL; g.beginPath(); g.arc(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d, 2 + 4 * (1 - k), 0, TAU); g.fill(); }
+    const R = r * (1.1 + .05 * Math.sin(now / 200)), q = g.createRadialGradient(f.x, f.y, R * .5, f.x, f.y, R); q.addColorStop(0, CYAN + '00'); q.addColorStop(.85, CYAN + '66'); q.addColorStop(1, CYAN + '00');
+    g.globalAlpha = Math.min(1, t); g.fillStyle = q; g.fillRect(f.x - R, f.y - R, R * 2, R * 2);
+  },
+  kiss(f, t, r){
+    const m = mouth(f.p); glow(PINK, 14);
+    for (let i = 0; i < 18; i++) { const k = (t * .55 + i / 18) % 1, a = -Math.PI / 2 + (rnd(i) - .5) * 2.6, d = k * r * 3; g.globalAlpha = 1 - k * k; g.fillStyle = [PINK, '#ff7ab8', YEL][i % 3]; heart(m.x + Math.cos(a) * d + Math.sin(t * 4 + i) * 10, m.y + Math.sin(a) * d, r * (.07 + .16 * k)); }
+  },
+  brow(f, t, r, now){
+    g.lineJoin = 'round'; glow(CYAN, 24);
+    for (const [b, d] of [[105, 1], [334, -1]]) for (let n = 0; n < 3; n++) { // 形の切りかえは、まぶしくならないよう ゆっくりにする
+      const seed = Math.floor(now / 350) * 7 + n * 31 + b, p = f.p[b], ex = p.x + d * r * (.5 + n * 1.1), ey = -20;
+      g.beginPath(); g.moveTo(p.x, p.y); for (let i = 1; i < 9; i++) { const k = i / 9; g.lineTo(p.x + (ex - p.x) * k + (rnd(seed + i) - .5) * r * .45, p.y + (ey - p.y) * k); } g.lineTo(ex, ey);
+      g.strokeStyle = n % 2 ? YEL : CYAN; g.lineWidth = 7 - n * 2; g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+  },
+  tilt(f, t, r, now){
+    const d = Math.sign(roll(f.p)) || 1; g.translate(f.x, f.y); g.rotate(d * now / 500); g.lineCap = 'round';
+    for (let i = 0; i < 9; i++) { g.strokeStyle = [CYAN, PINK, YEL][i % 3]; g.globalAlpha = .75 * Math.min(1, t * 2); g.beginPath();
+      for (let k = 0; k <= 24; k++) { const q = r * (1.1 + k * .11), a = i * TAU / 9 - d * k * .11; g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.lineWidth = r * .06; g.stroke(); }
+  },
+  shake(f, t, r, now){
+    g.globalAlpha = .38; const d = r * 1.7 * Math.min(1, t * 3);
+    for (const k of [-2, -1, 1, 2]) { g.save(); g.beginPath(); g.ellipse(f.x + k * d, f.y, r * .85, r * 1.05, 0, 0, TAU); g.clip(); g.globalAlpha = .75; drawVideo(k * d); g.globalAlpha = .3; g.fillStyle = k % 2 ? CYAN : PINK; g.fillRect(0, 0, W, H);
+      g.globalAlpha = .8; g.strokeStyle = k % 2 ? CYAN : PINK; g.lineWidth = 1; g.translate(k * d, 0); PARTS.forEach(E => edges(f.p, E)); g.restore(); }
+  },
+  smile(f, t, r){
+    g.globalCompositeOperation = 'lighter';
+    for (let n = 0; n < 5; n++) { const q = t * .7 + n * .2, c0 = Math.floor(q) * 5 + n, k = q % 1, x = W * (.1 + .8 * rnd(c0)), y = H * (.1 + .4 * rnd(c0 + 77)), R = Math.min(W, H) * .28 * Math.sqrt(k);
+      g.globalAlpha = 1 - k; g.fillStyle = [CYAN, PINK, YEL][c0 % 3];
+      for (let i = 0; i < 26; i++) { const a = i * TAU / 26, z = i % 2 ? R : R * .6; g.beginPath(); g.arc(x + Math.cos(a) * z, y + Math.sin(a) * z + k * k * 50, 4.5 - 3 * k, 0, TAU); g.fill(); } }
+  },
+};
+let drawVideo = () => {};
 
 function panel(f, now, t, prog, r, col){
   if (t < .5) return;
-  const w = Math.min(330, W - 24), h = 188, gap = r * 1.6;
-  let px, py = Math.min(Math.max(70, f.y - h / 2), H - h - 90);
+  const w = Math.min(330, W - 24), h = f.done ? 238 : 188, gap = r * 1.6;
+  let px, py = Math.min(Math.max(70, f.y - h / 2), H - h - 118);
   if (f.x + gap + w < W) px = f.x + gap; else if (f.x - gap - w > 0) px = f.x - gap - w;
-  else { px = Math.min(Math.max(12, f.x - w / 2), W - w - 12); py = Math.min(f.y + r * 1.2, H - h - 90); }
+  else { px = Math.min(Math.max(12, f.x - w / 2), W - w - 12); py = Math.min(f.y + r * 1.2, H - h - 118); }
   g.save();
   g.fillStyle = '#02101ccc'; g.strokeStyle = col; g.lineWidth = 2; glow(col, 14);
   g.beginPath(); g.moveTo(px + 18, py); g.lineTo(px + w, py); g.lineTo(px + w, py + h - 18); g.lineTo(px + w - 18, py + h); g.lineTo(px, py + h); g.lineTo(px, py + 18); g.closePath(); g.fill(); g.stroke();
@@ -191,7 +273,7 @@ function panel(f, now, t, prog, r, col){
   if (!f.done) {
     const stuck = prog >= .99, n = Math.floor(t / .9);
     text(stuck ? 'さいごの 計算中…' : '超高速 計算中…', L, py + 38, 22, '#fff', 'left', M - 64); text(Math.floor(prog * 100) + '%', px + w - 18, py + 38, 22, YEL, 'right');
-    g.fillStyle = '#0ff3'; g.fillRect(L, py + 54, M, 12); g.fillStyle = CYAN; g.fillRect(L, py + 54, M * prog, 12);
+    g.fillStyle = CYAN + '33'; g.fillRect(L, py + 54, M, 12); g.fillStyle = CYAN; g.fillRect(L, py + 54, M * prog, 12);
     text(stuck ? 'あと ちょっと… たぶん…' : f.calcs[n % f.calcs.length], L, py + 94, 17, YEL, 'left', M);
     for (let i = 1; i < 3; i++) if (n - i >= 0) text('✓ ' + f.calcs[(n - i) % f.calcs.length].replace(/を .*/, '') + '：OK', L, py + 94 + i * 24, 14, CYAN, 'left', M);
     g.font = '13px monospace'; g.fillStyle = CYAN; g.textAlign = 'left'; g.globalAlpha = .7;
@@ -199,9 +281,10 @@ function panel(f, now, t, prog, r, col){
   } else {
     text('しょうたい', L, py + 28, 14); text(f.type, L, py + 56, 24, '#fff', 'left', M);
     text('とくいわざ', L, py + 82, 14); text(f.skill, L, py + 106, 20, YEL, 'left', M);
-    text('パワー ' + Math.floor(f.power * Math.min(1, (t - 7.2) / 1.2)).toLocaleString(), L, py + 136, 20, PINK, 'left', M);
-    const s = Math.min(1, f.smile * 1.3); text(s > .75 ? 'えがおパワー MAX！' : 'えがおパワー', L, py + 160, 14, s > .75 ? YEL : CYAN);
-    g.fillStyle = '#0ff3'; g.fillRect(L, py + 168, M, 8); g.fillStyle = s > .75 ? YEL : CYAN; g.fillRect(L, py + 168, M * s, 8);
+    text('やりたいこと', L, py + 132, 14); text(f.dream, L, py + 156, 19, '#fff', 'left', M);
+    text('パワー ' + Math.floor(f.power * Math.min(1, (t - 7.2) / 1.2)).toLocaleString(), L, py + 186, 20, PINK, 'left', M);
+    const s = Math.min(1, f.smile * 1.3); text(s > .75 ? 'えがおパワー MAX！' : 'えがおパワー', L, py + 210, 14, s > .75 ? YEL : CYAN);
+    g.fillStyle = CYAN + '33'; g.fillRect(L, py + 218, M, 8); g.fillStyle = s > .75 ? YEL : CYAN; g.fillRect(L, py + 218, M * s, 8);
   }
   g.restore();
 }
@@ -214,19 +297,27 @@ function hud(now){
   g.globalAlpha = .7; g.fillStyle = CYAN; // 左右の波形
   for (let i = 0; i < 26; i++) { const y = H * .25 + i * H * .5 / 26, a = 6 + 14 * Math.abs(Math.sin(now / 300 + i * .7) * Math.cos(now / 710 + i)); g.fillRect(16, y, a, 3); g.fillRect(W - 16 - a, y, a, 3); }
   g.restore();
-  if (faces.some(f => f.done && f.p)) text('くちを おおきく あけてみよう！', W / 2, H - 88, 17, YEL, 'center', W - 40);
+  if (faces.some(f => f.done && f.p)) { // まだ見つけていない ワザの ヒントを 順番に出す
+    const rest = KEYS.filter(k => !found.has(k)), list = rest.length ? rest : KEYS;
+    text(FX[list[Math.floor(now / 4000) % list.length]][1], W / 2, H - 92, Math.min(18, W / 21), '#fff', 'center', W - 40);
+    text(rest.length ? `ひみつワザ ${found.size}／${KEYS.length}` : 'ひみつワザ コンプリート！', W - 30, 72, 15, YEL, 'right');
+  }
 }
 
+let barCol = '';
 function frame(now){
   requestAnimationFrame(frame);
   const vw = v.videoWidth, vh = v.videoHeight; if (!vw) return;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(v, ox, oy, vw * s, vh * s); g.restore();
+  drawVideo = dx => { g.save(); g.translate(W + dx, 0); g.scale(-1, 1); g.drawImage(v, ox, oy, vw * s, vh * s); g.restore(); };
+  drawVideo(0);
   g.fillStyle = '#00182c80'; g.fillRect(0, 0, W, H);
   try { track(now, q => ({x: W - (ox + q.x * vw * s), y: oy + q.y * vh * s})); }
   catch (e) { console.warn('顔追跡が止まったため、簡単モードに切り替えます', e); mode = 'simple'; }
-  faces.forEach(f => drawFace(f, now)); hud(now);
+  faces.forEach(f => { usePal(palSel < 0 ? f.pal : palSel, now); drawFace(f, now); });
+  usePal(palSel < 0 ? faces[0]?.pal ?? 0 : palSel, now); hud(now);
+  if (CYAN !== barCol) $('bar').style.setProperty('--a', barCol = CYAN);
 }
 </script>
 </body>
